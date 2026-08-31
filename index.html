@@ -12,7 +12,7 @@
 *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{height:100%;overflow:hidden;background:#0c1214;
   font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
-  color:#dfe6e4;user-select:none;-webkit-user-select:none;touch-action:none}
+  color:#dfe6e4;user-select:none;-webkit-user-select:none;overscroll-behavior:none}
 #app{position:fixed;inset:0;display:flex;flex-direction:column;
   padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 
@@ -60,7 +60,7 @@ html,body{height:100%;overflow:hidden;background:#0c1214;
 
 /* ---------- stage ---------- */
 .stage{flex:1 1 auto;position:relative;background:#05090a;overflow:hidden;
-  display:flex;align-items:center;justify-content:center}
+  display:flex;align-items:center;justify-content:center;touch-action:none}
 #game{image-rendering:pixelated;image-rendering:crisp-edges;display:block}
 .loc-tag{position:absolute;top:8px;left:8px;background:rgba(10,16,18,.82);
   border:2px solid #3a4f54;padding:4px 8px;font-size:11px;letter-spacing:1px;pointer-events:none}
@@ -103,9 +103,11 @@ body.nokey .pad,body.nokey .abtn{display:none}
 
 /* ---------- modal ---------- */
 .layer{position:fixed;inset:0;background:rgba(4,8,9,.86);display:none;
+  touch-action:pan-y;-webkit-overflow-scrolling:touch;
   align-items:center;justify-content:center;padding:16px;z-index:40;backdrop-filter:blur(2px)}
 .layer.open{display:flex}
-.card{width:100%;max-width:440px;max-height:86vh;overflow-y:auto;background:#111b1e;
+.card{width:100%;max-width:440px;max-height:86vh;overflow-y:auto;
+  touch-action:pan-y;-webkit-overflow-scrolling:touch;background:#111b1e;
   border:2px solid #3a4f54;box-shadow:0 0 0 4px #0a1113,0 14px 40px rgba(0,0,0,.6);padding:16px}
 .card h2{font-size:17px;margin-bottom:6px;letter-spacing:1px}
 .eyebrow{font-size:9px;letter-spacing:3px;color:#7e9198;margin-bottom:8px}
@@ -182,6 +184,17 @@ blockquote{border-left:3px solid #e2574c;padding:4px 0 4px 10px;margin:10px 0;
   margin:8px auto 0;text-decoration:none}
 .scenecard .skip{position:absolute;right:10px;bottom:12%;z-index:3;font-size:9px;
   letter-spacing:2px;color:#6b7f85}
+@media (max-height:720px){
+  .card{padding:12px}
+  .startart{height:68px;margin:-12px -12px 8px}
+  .card h2{font-size:15px}
+  .card p{font-size:12px;line-height:1.6}
+  blockquote{margin:6px 0;font-size:11px}
+  .rules{margin:8px 0}
+  .rules b{font-size:14px}
+  .prime{padding:13px;margin-top:10px}
+  .ghost{padding:10px}
+}
 .startart{height:96px;margin:-16px -16px 12px;position:relative;overflow:hidden;background:#0a1113}
 .startart canvas{width:100%;height:100%;image-rendering:pixelated;display:block}
 </style>
@@ -289,11 +302,12 @@ const pick= a=>a[Math.floor(rnd()*a.length)];
    ===================================================================== */
 const ART_DATA = (typeof window!=='undefined' && window.ART_DATA) || {};
 const ART = {};
-function loadArt(cb){
+function loadArt(cb,onProgress){
   const keys=Object.keys(ART_DATA);
   if(!keys.length){ cb&&cb(); return }
-  let left=keys.length;
-  const done=()=>{ if(--left===0) cb&&cb() };
+  let left=keys.length; const total=left;
+  const done=()=>{ onProgress&&onProgress(total-left+1,total);
+    if(--left===0) cb&&cb() };
   keys.forEach(k=>{ const im=new Image();
     im.onload=()=>{ ART[k]=im; done() };
     im.onerror=done; im.src=ART_DATA[k] });
@@ -4155,6 +4169,57 @@ function guide(i){
   showDialog({icon:'?',name:gv(g.n),role:gv(g.r),text:gv(g.t),
     opts:[{label:g.o,tag:'',fn:()=>setTimeout(()=>guide(i+1),120)}]});
 }
+/* 开始按钮必须在解析到这里时就能点。
+   带图版有 30 张 base64 图要解码，手机上要好几秒；
+   以前事件绑在 boot() 里，这几秒内点了完全没反应。 */
+let artReady=false, wantStart=null;
+function wireStart(){
+  const nb=$('bNew'), cb=$('bCont');
+  const arm=(el,fn)=>{ if(!el)return;
+    el.addEventListener('click',()=>{
+      if(!artReady){ wantStart=fn; el.textContent='素材载入中…'; el.disabled=true; return }
+      fn();
+    });
+  };
+  arm(nb, ()=>startNew());
+  arm(cb, ()=>startCont());
+}
+function bootProgress(done,total){
+  const nb=$('bNew');
+  if(!nb||artReady) return;
+  if(total>1 && done<total) nb.textContent=`素材载入中… ${done}/${total}`;
+}
+let savedGame=null;
+function startCont(){
+  const sv=savedGame; if(!sv) return;
+
+    const def=newState(sv.name);          // 干净的默认值，绝不能被脏存档覆盖
+    S=Object.assign({},def,sv);
+    // 老存档补字段，避免读档即崩
+    S.inv=S.inv||{}; S.flags=S.flags||{}; S.log=S.log||[]; S.chronic=S.chronic||[];
+    S.rel=Object.assign({wang:0,lin:0,zhao:0},S.rel||{});
+    S.assets=S.assets||{}; S.home=HOUSING[S.home]?S.home:'rental';
+    if(S.log.length>160) S.log=S.log.slice(-160);   // 老档账本可能很长
+    S.vehicle=VEHICLES[S.vehicle]?S.vehicle:null;
+    ['money','debt','sta','hun','mod','biz','rep','jobLv','day','seg','paid','fees']
+      .forEach(k=>{ if(typeof S[k]!=='number'||isNaN(S[k])) S[k]=def[k] });
+    S.day=clamp(S.day,1,31); S.seg=clamp(S.seg,0,6);
+    if(!MAPS[S.map]) S.map='home';
+    loadMap(S.map,0,0);
+    if(typeof sv.px==='number'&&typeof sv.py==='number'){ S.px=sv.px; S.py=sv.py }
+    S.dir=[0,1,2,3].includes(sv.dir)?sv.dir:0;
+    S.px=Math.max(10,Math.min(MAP.w*TS-10,S.px));
+    S.py=Math.max(14,Math.min(MAP.h*TS-2,S.py));
+    closeL('mStart'); running=true; syncHUD(); fitCanvas();
+}
+function startNew(){
+
+    S=newState(($('nameIn').value||'周川').trim()); S.inv={};
+    _shownMoney=null;_shownDebt=null;FLOATS.length=0;DUST.length=0;
+    MAP=MAPS.home; loadMap('home',6,6,0);
+    closeL('mStart'); running=true; syncHUD(); fitCanvas();
+    setTimeout(()=>guide(0),300);
+}
 function boot(){
   buildAtlas();
   actor=makeActor(bodyPal({}),true,'player');
@@ -4162,37 +4227,15 @@ function boot(){
   initGates();
   buildFolk();
   startArt(); fitCanvas(); $('mStart').classList.add('open');
-  const sv=load();
-  if(sv){ $('bCont').disabled=false;
-    $('bCont').onclick=()=>{
-      const def=newState(sv.name);          // 干净的默认值，绝不能被脏存档覆盖
-      S=Object.assign({},def,sv);
-      // 老存档补字段，避免读档即崩
-      S.inv=S.inv||{}; S.flags=S.flags||{}; S.log=S.log||[]; S.chronic=S.chronic||[];
-      S.rel=Object.assign({wang:0,lin:0,zhao:0},S.rel||{});
-      S.assets=S.assets||{}; S.home=HOUSING[S.home]?S.home:'rental';
-      if(S.log.length>160) S.log=S.log.slice(-160);   // 老档账本可能很长
-      S.vehicle=VEHICLES[S.vehicle]?S.vehicle:null;
-      ['money','debt','sta','hun','mod','biz','rep','jobLv','day','seg','paid','fees']
-        .forEach(k=>{ if(typeof S[k]!=='number'||isNaN(S[k])) S[k]=def[k] });
-      S.day=clamp(S.day,1,31); S.seg=clamp(S.seg,0,6);
-      if(!MAPS[S.map]) S.map='home';
-      loadMap(S.map,0,0);
-      if(typeof sv.px==='number'&&typeof sv.py==='number'){ S.px=sv.px; S.py=sv.py }
-      S.dir=[0,1,2,3].includes(sv.dir)?sv.dir:0;
-      S.px=Math.max(10,Math.min(MAP.w*TS-10,S.px));
-      S.py=Math.max(14,Math.min(MAP.h*TS-2,S.py));
-      closeL('mStart'); running=true; syncHUD(); fitCanvas() } }
-  $('bNew').onclick=()=>{
-    S=newState(($('nameIn').value||'周川').trim()); S.inv={};
-    _shownMoney=null;_shownDebt=null;FLOATS.length=0;DUST.length=0;
-    MAP=MAPS.home; loadMap('home',6,6,0);
-    closeL('mStart'); running=true; syncHUD(); fitCanvas();
-    setTimeout(()=>guide(0),300);
-  };
+  savedGame=load();
+  if(savedGame) $('bCont').disabled=false;
+  artReady=true;
+  const nb=$('bNew'); nb.disabled=false; nb.textContent='踏进山城';
+  if(wantStart){ const f=wantStart; wantStart=null; f() }   // 载入期间点过了，补上
   if(!('ontouchstart' in window) && !navigator.maxTouchPoints) {} // 键盘也保留摇杆
 }
-try{ loadArt(boot) }catch(err){
+wireStart();
+try{ loadArt(boot,bootProgress) }catch(err){
   document.body.innerHTML='<pre style="padding:20px;color:#ef8a7e;font-size:12px;'+
     'white-space:pre-wrap;line-height:1.7">启动出错：\n'+(err&&err.stack||err)+'</pre>';
 }

@@ -106,7 +106,7 @@ body.nokey .pad,body.nokey .abtn{display:none}
   touch-action:pan-y;-webkit-overflow-scrolling:touch;
   align-items:center;justify-content:center;padding:16px;z-index:40;backdrop-filter:blur(2px)}
 .layer.open{display:flex}
-.card{width:100%;max-width:440px;max-height:86vh;overflow-y:auto;
+.card{width:100%;max-width:440px;max-height:86vh;max-height:86dvh;overflow-y:auto;
   touch-action:pan-y;-webkit-overflow-scrolling:touch;background:#111b1e;
   border:2px solid #3a4f54;box-shadow:0 0 0 4px #0a1113,0 14px 40px rgba(0,0,0,.6);padding:16px}
 .card h2{font-size:17px;margin-bottom:6px;letter-spacing:1px}
@@ -302,15 +302,18 @@ const pick= a=>a[Math.floor(rnd()*a.length)];
    ===================================================================== */
 const ART_DATA = (typeof window!=='undefined' && window.ART_DATA) || {};
 const ART = {};
-function loadArt(cb,onProgress){
-  const keys=Object.keys(ART_DATA);
-  if(!keys.length){ cb&&cb(); return }
-  let left=keys.length; const total=left;
-  const done=()=>{ onProgress&&onProgress(total-left+1,total);
-    if(--left===0) cb&&cb() };
-  keys.forEach(k=>{ const im=new Image();
-    im.onload=()=>{ ART[k]=im; done() };
-    im.onerror=done; im.src=ART_DATA[k] });
+/* 后台逐张解码。所有用到 ART 的地方都自己判空，所以游戏不必等它。
+   iPhone 上 30 张 data-URI 同时解码约 24MB 位图，Safari 内存一紧就会
+   把整批 onload 拖住，以前 boot() 挂在这上面，于是按钮永远是死的。 */
+function loadArt(){
+  const keys=Object.keys(ART_DATA); let i=0;
+  (function next(){
+    if(i>=keys.length) return;
+    const k=keys[i++], im=new Image();
+    const go=()=>setTimeout(next,0);
+    im.onload=()=>{ ART[k]=im; if(k==='title')startArt(); go() };
+    im.onerror=go; im.src=ART_DATA[k];
+  })();
 }
 
 /* ---------- 像素绘制小工具 ---------- */
@@ -4086,7 +4089,7 @@ function ending(){
   const ec=$('endArt');
   if(ec){ const key='ending/'+seal;
     if(ART[key]){ ec.style.display='block'; ec.innerHTML='';
-      const im=document.createElement('img'); im.src=ART[key]; ec.appendChild(im) }
+      const im=document.createElement('img'); im.src=ART_DATA[key]; ec.appendChild(im) }
     else ec.style.display='none' }
   $('endSeal').textContent=seal; $('endTitle').textContent=title; $('endText').textContent=text;
   const rows=[['最终现金','¥'+S.money.toLocaleString()],['剩余欠款',S.debt<=0?'已还清':'¥'+S.debt.toLocaleString()],
@@ -4172,22 +4175,14 @@ function guide(i){
 /* 开始按钮必须在解析到这里时就能点。
    带图版有 30 张 base64 图要解码，手机上要好几秒；
    以前事件绑在 boot() 里，这几秒内点了完全没反应。 */
-let artReady=false, wantStart=null;
-function wireStart(){
-  const nb=$('bNew'), cb=$('bCont');
-  const arm=(el,fn)=>{ if(!el)return;
-    el.addEventListener('click',()=>{
-      if(!artReady){ wantStart=fn; el.textContent='素材载入中…'; el.disabled=true; return }
-      fn();
-    });
-  };
-  arm(nb, ()=>startNew());
-  arm(cb, ()=>startCont());
-}
-function bootProgress(done,total){
-  const nb=$('bNew');
-  if(!nb||artReady) return;
-  if(total>1 && done<total) nb.textContent=`素材载入中… ${done}/${total}`;
+/* iOS Safari 偶尔不给合成 click，touchend 兜底 */
+function arm(el,fn){
+  if(!el) return;
+  let used=false;
+  const fire=e=>{ if(el.disabled)return; e.preventDefault();
+    if(used)return; used=true; setTimeout(()=>{used=false},600); fn() };
+  el.addEventListener('touchend',fire,{passive:false});
+  el.addEventListener('click',fire);
 }
 let savedGame=null;
 function startCont(){
@@ -4229,13 +4224,11 @@ function boot(){
   startArt(); fitCanvas(); $('mStart').classList.add('open');
   savedGame=load();
   if(savedGame) $('bCont').disabled=false;
-  artReady=true;
-  const nb=$('bNew'); nb.disabled=false; nb.textContent='踏进山城';
-  if(wantStart){ const f=wantStart; wantStart=null; f() }   // 载入期间点过了，补上
+  arm($('bNew'),startNew); arm($('bCont'),startCont);
   if(!('ontouchstart' in window) && !navigator.maxTouchPoints) {} // 键盘也保留摇杆
 }
-wireStart();
-try{ loadArt(boot,bootProgress) }catch(err){
+/* 先把游戏起起来，图片慢慢来 */
+try{ boot(); loadArt() }catch(err){
   document.body.innerHTML='<pre style="padding:20px;color:#ef8a7e;font-size:12px;'+
     'white-space:pre-wrap;line-height:1.7">启动出错：\n'+(err&&err.stack||err)+'</pre>';
 }

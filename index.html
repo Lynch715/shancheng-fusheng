@@ -2255,14 +2255,17 @@ function padStart(e){const t=e.changedTouches?e.changedTouches[0]:e;
 function padMove(e){ if(padC===null)return;
   const ts=e.changedTouches?[...e.changedTouches]:[e];
   const t=ts.find(t=>(t.identifier!==undefined?t.identifier:'m')===padId); if(!t)return;
-  let dx=t.clientX-padC.x, dy=t.clientY-padC.y;
+  const dx=t.clientX-padC.x, dy=t.clientY-padC.y;
   const d=Math.hypot(dx,dy), mx=padC.r*.72;
-  if(d>mx){dx*=mx/d;dy*=mx/d}
-  knob.style.transform=`translate(${dx}px,${dy}px)`;
-  const n=Math.max(d,.0001);
-  stick.x = d<8?0:dx/Math.max(d,mx)*Math.min(1,d/mx);
-  stick.y = d<8?0:dy/Math.max(d,mx)*Math.min(1,d/mx);
-  const k=Math.hypot(stick.x,stick.y); if(k>1){stick.x/=k;stick.y/=k}
+  /* 方向和力度分开算。
+     以前是先把 dx,dy 夹短、却拿没夹过的 d 去做分母，结果推得越远越慢
+     （推到 2 倍半径只剩五成速）。摇杆在左下角，往上推拇指最容易滑出去，
+     所以"朝上走特别慢"。 */
+  const ux = d>0 ? dx/d : 0, uy = d>0 ? dy/d : 0;   // 单位方向
+  const mag = d<10 ? 0 : Math.min(1, d/mx);          // 力度，推过头就是满速
+  const kd = Math.min(d, mx);                        // 旋钮不画出圈外
+  knob.style.transform=`translate(${(ux*kd).toFixed(1)}px,${(uy*kd).toFixed(1)}px)`;
+  stick.x = ux*mag; stick.y = uy*mag;
   e.preventDefault()}
 function padEnd(e){padC=null;padId=null;stick.x=stick.y=0;knob.style.transform='translate(0,0)'}
 pad.addEventListener('touchstart',padStart,{passive:false});
